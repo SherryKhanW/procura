@@ -15,7 +15,8 @@
     "start": "npm run start -w server",
     "db:check": "npm run db:check -w server",
     "auth:set-password": "npm run auth:set-password -w server",
-    "test": "npm run test -w server"
+    "test": "npm run test -w server",
+    "test:integration": "npm run test:integration -w server"
   },
   "devDependencies": {
     "concurrently": "^10.0.7"

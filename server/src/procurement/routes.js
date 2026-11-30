@@ -158,3 +158,12 @@ export function createDeliveryRouter(repository) {
   });
   return router;
 }
+
+// All signed-in employees have own-request access; summaries remain permission-scoped.
+export function createDashboardRouter(repository) {
+  const router = Router();
+  router.get('/', requirePermission('requests:read:own'), async (req, res) => {
+    res.json(await repository.getDashboard(req.user));
+  });
+  return router;
+}

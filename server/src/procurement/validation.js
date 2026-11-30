@@ -166,7 +166,8 @@ export function deliveryFilters(query) {
 }
 
 export function invoiceFilters(query) {
-  return { search: searchText(query?.search) };
+  return { search: searchText(query?.search), status: choice(query?.status, ['Unpaid', 'Paid'], 'invoice status'),
+    match: choice(query?.match, ['Match', 'Mismatch'], 'match result') };
 }
 
 
@@ -202,6 +203,9 @@ export function invoiceInput(body) {
     throw new ProcurementError(400, 'An invoice must contain between 1 and 20 items.');
   }
 
+  if (new Set(body.items.map(item => recordId(item?.poItemId))).size !== body.items.length) {
+    throw new ProcurementError(400, 'Each order item can appear only once on an invoice.');
+  }
   return {
     poId: recordId(body?.poId),
     invoiceNumber: requiredText(body?.invoiceNumber, 'Invoice number', 100),
