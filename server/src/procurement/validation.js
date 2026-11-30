@@ -165,6 +165,11 @@ export function deliveryFilters(query) {
   return { search: searchText(query?.search) };
 }
 
+export function invoiceFilters(query) {
+  return { search: searchText(query?.search) };
+}
+
+
 // The request's approved product set is enforced again inside the transaction.
 export function orderInput(body) {
   if (!Array.isArray(body?.items) || body.items.length < 1 || body.items.length > 20) throw new ProcurementError(400, 'Add between 1 and 20 order items.');
@@ -183,4 +188,29 @@ export function deliveryInput(body) {
   const items = body.items.map(item => ({ poItemId: recordId(item?.poItemId), quantity: quantity(item?.quantity) }));
   if (new Set(items.map(item => item.poItemId)).size !== items.length) throw new ProcurementError(400, 'Each order item can appear only once in a delivery.');
   return { deliveryDate: date(body?.deliveryDate, 'Delivery date'), items };
+}
+
+export function invoiceInput(body) {
+  const invoiceDate = date(body?.invoiceDate, 'Invoice date');
+  const dueDate = date(body?.dueDate, 'Due date');
+
+  if (dueDate < invoiceDate) {
+    throw new ProcurementError(400, 'Due date cannot be before invoice date.');
+  }
+
+  return {
+    poId: recordId(body?.poId),
+    invoiceNumber: requiredText(body?.invoiceNumber, 'Invoice number', 100),
+    invoiceDate,
+    dueDate,
+  };
+}
+
+export function paymentInput(body) {
+  return {
+    invoiceId: recordId(body?.invoiceId),
+    paymentDate: date(body?.paymentDate, 'Payment date'),
+    amount: money(body?.amount, 'Payment amount'),
+    paymentMethod: requiredText(body?.paymentMethod, 'Payment method', 50),
+  };
 }

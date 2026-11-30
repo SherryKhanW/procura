@@ -6,8 +6,9 @@ import { readAppConfig } from './config.js';
 import { createAuth, protectWrites } from './auth/routes.js';
 import { createAdminRouter } from './admin/routes.js';
 import { AdminError } from './admin/validation.js';
-import { createCatalogRouter, createDeliveryRouter, createOrderRouter, createRequestRouter } from './procurement/routes.js';
 import { ProcurementError } from './procurement/validation.js';
+import { createCatalogRouter, createDeliveryRouter, createInvoiceRouter, createOrderRouter,
+  createPaymentRouter, createRequestRouter } from './procurement/routes.js';
 
 export function createApp({ repository, config = readAppConfig() } = {}) {
   if (!repository) throw new Error('An authentication repository is required.');
@@ -31,6 +32,8 @@ export function createApp({ repository, config = readAppConfig() } = {}) {
   app.use('/api/requests', createRequestRouter(repository));
   app.use('/api/orders', createOrderRouter(repository));
   app.use('/api/deliveries', createDeliveryRouter(repository));
+  app.use('/api/invoices', createInvoiceRouter(repository));
+  app.use('/api/payments', createPaymentRouter(repository));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found' }));
   const clientDist = fileURLToPath(new URL('../../client/dist/', import.meta.url));
   if (existsSync(clientDist)) {

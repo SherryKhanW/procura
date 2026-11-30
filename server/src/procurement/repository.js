@@ -7,6 +7,9 @@ const procedureMessages = new Set([
   'Purchase request not found',
   'Only pending requests can be decided',
   'Approval date cannot precede request date',
+  'Invoice is not unpaid',
+  'Three-way match failed',
+  'Payment amount does not match invoice total',
 ]);
 
 const money = value => Number(value).toFixed(2);
@@ -470,5 +473,432 @@ export function createProcurementRepository(pool) {
         WHERE di.DeliveryID = ? ORDER BY poi.POID, p.ProductName`, [deliveryId]);
       return { delivery: deliveries[0], items: items.map(row => ({ ...row, poId: count(row.poId), quantityReceived: count(row.quantityReceived) })) };
     },
+    async listInvoices({ search = '' } = {}) {
+      const conditions = [];
+      const parameters = [];
+
+      if (search) {
+        conditions.push(
+          "LOCATE(LOWER(?), LOWER(CONCAT(i.InvoiceID, ' ', i.InvoiceNumber, ' ', i.POID, ' ', v.VendorName, ' ', i.Status))) > 0"
+        );
+        parameters.push(search);
+      }
+
+      const invoices = await pool.query(`
+        SELECT i.InvoiceID AS invoiceId,
+          i.POID AS poId,
+          i.InvoiceNumber AS invoiceNumber,
+          DATE_FORMAT(i.InvoiceDate, '%Y-%m-%d') AS invoiceDate,
+          DATE_FORMAT(i.DueDate, '%Y-%m-%d') AS dueDate,
+          i.Status AS status,
+          v.VendorName AS vendorName
+        FROM Invoice AS i
+        INNER JOIN Purchase_Order AS po ON po.POID = i.POID
+        INNER JOIN Vendor AS v ON v.VendorID = po.VendorID
+        ${where(conditions)}
+        ORDER BY i.InvoiceDate DESC, i.InvoiceID DESC
+      `, parameters);
+
+      return invoices.map(row => ({
+        ...row,
+        invoiceId: count(row.invoiceId),
+        poId: count(row.poId),
+      }));
+    },
+        async listInvoiceableOrders() {
+      const orders = await pool.query(`
+        SELECT po.POID AS poId,
+          po.OrderDate AS orderDate,
+          po.Status AS status,
+          v.VendorName AS vendorName
+        FROM Purchase_Order AS po
+        INNER JOIN Vendor AS v ON v.VendorID = po.VendorID
+        WHERE po.Status = 'Received'
+          AND NOT EXISTS (
+            SELECT 1
+            FROM Invoice AS i
+            WHERE i.POID = po.POID
+          )
+        ORDER BY po.OrderDate DESC
+      `);
+
+      return orders.map(row => ({
+        ...row,
+        poId: count(row.poId),
+      }));
+    },
+
+        async getInvoiceDraft(poId) {
+      const orders = await pool.query(`
+        SELECT po.POID AS poId,
+          po.OrderDate AS orderDate,
+          v.VendorName AS vendorName
+        FROM Purchase_Order AS po
+        INNER JOIN Vendor AS v ON v.VendorID = po.VendorID
+        WHERE po.POID = ?
+          AND po.Status = 'Received'
+          AND NOT EXISTS (
+            SELECT 1
+            FROM Invoice AS i
+            WHERE i.POID = po.POID
+          )
+      `, [poId]);
+
+      if (!orders.length) {
+        throw new ProcurementError(404, 'Purchase order is not eligible for invoicing.');
+      }
+
+      const items = await pool.query(`
+        SELECT poi.POItemID AS poItemId,
+          p.ProductName AS productName,
+          poi.QuantityOrdered AS quantityOrdered,
+          poi.UnitPrice AS unitPrice,
+          COALESCE(SUM(di.QuantityReceived), 0) AS quantityReceived
+        FROM Purchase_Order_Item AS poi
+        INNER JOIN Product AS p ON p.ProductID = poi.ProductID
+        LEFT JOIN Delivery_Item AS di ON di.POItemID = poi.POItemID
+        WHERE poi.POID = ?
+        GROUP BY poi.POItemID, p.ProductName, poi.QuantityOrdered, poi.UnitPrice
+        ORDER BY p.ProductName
+      `, [poId]);
+
+      return {
+        order: orders[0],
+        items: items.map(row => ({
+          ...row,
+          poItemId: count(row.poItemId),
+          quantityOrdered: count(row.quantityOrdered),
+          quantityReceived: count(row.quantityReceived),
+          unitPrice: money(row.unitPrice),
+        })),
+      };
+    },
+
+
+
+async createInvoice(input) {
+  const connection = await pool.getConnection();
+  let invoiceId;
+  let transactionStarted = false;
+
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+
+    const orders = await connection.query(`
+      SELECT POID, Status
+      FROM Purchase_Order
+      WHERE POID = ?
+      FOR UPDATE
+    `, [input.poId]);
+
+    if (!orders.length || orders[0].Status !== 'Received') {
+      throw new ProcurementError(400, 'Purchase order is not eligible for invoicing.');
+    }
+
+    const existingInvoices = await connection.query(`
+      SELECT InvoiceID
+      FROM Invoice
+      WHERE POID = ?
+    `, [input.poId]);
+
+    if (existingInvoices.length) {
+      throw new ProcurementError(409, 'This purchase order already has an invoice.');
+    }
+
+    const items = await connection.query(`
+      SELECT poi.POItemID, poi.QuantityOrdered, poi.UnitPrice,
+        COALESCE(SUM(di.QuantityReceived), 0) AS quantityReceived
+      FROM Purchase_Order_Item AS poi
+      LEFT JOIN Delivery_Item AS di ON di.POItemID = poi.POItemID
+      WHERE poi.POID = ?
+      GROUP BY poi.POItemID, poi.QuantityOrdered, poi.UnitPrice
+    `, [input.poId]);
+
+    if (!items.length || items.some(item =>
+      Number(item.quantityReceived) !== Number(item.QuantityOrdered)
+    )) {
+      throw new ProcurementError(400, 'Purchase order items must be fully received.');
+    }
+
+    const invoiceResult = await connection.query(`
+      INSERT INTO Invoice (POID, InvoiceNumber, InvoiceDate, DueDate, Status)
+      VALUES (?, ?, ?, ?, 'Unpaid')
+    `, [input.poId, input.invoiceNumber, input.invoiceDate, input.dueDate]);
+
+    invoiceId = invoiceResult.insertId;
+
+    for (const item of items) {
+      await connection.query(`
+        INSERT INTO Invoice_Item (InvoiceID, POItemID, QuantityInvoiced, UnitPrice)
+        VALUES (?, ?, ?, ?)
+      `, [invoiceId, item.POItemID, item.QuantityOrdered, item.UnitPrice]);
+    }
+
+    await connection.query(`
+      UPDATE Purchase_Order
+      SET Status = 'Invoiced'
+      WHERE POID = ?
+    `, [input.poId]);
+
+    await connection.commit();
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) {
+      try {
+        await connection.rollback();
+      } catch {
+        // Preserve the original error.
+      }
+    }
+
+    throw mapDatabaseError(error);
+  } finally {
+    connection.release();
+  }
+
+  return this.getInvoice(invoiceId);
+},
+
+
+
+        async getInvoice(invoiceId) {
+      const invoices = await pool.query(`
+        SELECT i.InvoiceID AS invoiceId,
+          i.POID AS poId,
+          i.InvoiceNumber AS invoiceNumber,
+          DATE_FORMAT(i.InvoiceDate, '%Y-%m-%d') AS invoiceDate,
+          DATE_FORMAT(i.DueDate, '%Y-%m-%d') AS dueDate,
+          i.Status AS status,
+          v.VendorName AS vendorName
+        FROM Invoice AS i
+        INNER JOIN Purchase_Order AS po ON po.POID = i.POID
+        INNER JOIN Vendor AS v ON v.VendorID = po.VendorID
+        WHERE i.InvoiceID = ?
+      `, [invoiceId]);
+
+      if (!invoices.length) {
+        throw new ProcurementError(404, 'Invoice not found.');
+      }
+
+      const items = await pool.query(`
+        SELECT ii.InvoiceItemID AS invoiceItemId,
+          ii.POItemID AS poItemId,
+          p.ProductName AS productName,
+          ii.QuantityInvoiced AS quantityInvoiced,
+          ii.UnitPrice AS unitPrice
+        FROM Invoice_Item AS ii
+        INNER JOIN Purchase_Order_Item AS poi ON poi.POItemID = ii.POItemID
+        INNER JOIN Product AS p ON p.ProductID = poi.ProductID
+        WHERE ii.InvoiceID = ?
+        ORDER BY p.ProductName
+      `, [invoiceId]);
+
+      const invoiceItems = items.map(row => ({
+        ...row,
+        invoiceItemId: count(row.invoiceItemId),
+        poItemId: count(row.poItemId),
+        quantityInvoiced: count(row.quantityInvoiced),
+        unitPrice: money(row.unitPrice),
+      }));
+
+      const total = invoiceItems.reduce(
+        (sum, item) => sum + Number(item.quantityInvoiced) * Number(item.unitPrice),
+        0
+      );
+
+      return {
+        invoice: {
+          ...invoices[0],
+          invoiceId: count(invoices[0].invoiceId),
+          poId: count(invoices[0].poId),
+        },
+        items: invoiceItems,
+        total: money(total),
+      };
+    },
+
+
+    async listPayments() {
+  const rows = await pool.query(`
+    SELECT payment.PaymentID AS paymentId,
+      payment.InvoiceID AS invoiceId,
+      payment.PaymentDate AS paymentDate,
+      payment.Amount AS amount,
+      payment.PaymentMethod AS paymentMethod,
+      invoice.InvoiceNumber AS invoiceNumber,
+      vendor.VendorName AS vendorName
+    FROM Payment AS payment
+    INNER JOIN Invoice AS invoice
+      ON invoice.InvoiceID = payment.InvoiceID
+    INNER JOIN Purchase_Order AS po
+      ON po.POID = invoice.POID
+    INNER JOIN Vendor AS vendor
+      ON vendor.VendorID = po.VendorID
+    ORDER BY payment.PaymentDate DESC, payment.PaymentID DESC
+  `);
+
+  return rows.map(row => ({
+    ...row,
+    paymentId: Number(row.paymentId),
+    invoiceId: Number(row.invoiceId),
+    amount: Number(row.amount),
+  }));
+},
+
+    async listPayableInvoices() {
+  const invoices = await pool.query(`
+    SELECT invoice.InvoiceID AS invoiceId,
+      invoice.InvoiceNumber AS invoiceNumber,
+      invoice.DueDate AS dueDate,
+      vendor.VendorName AS vendorName,
+      (
+        SELECT SUM(ii.QuantityInvoiced * ii.UnitPrice)
+        FROM Invoice_Item AS ii
+        WHERE ii.InvoiceID = invoice.InvoiceID
+      ) AS total
+    FROM Invoice AS invoice
+    INNER JOIN Purchase_Order AS po
+      ON po.POID = invoice.POID
+    INNER JOIN Vendor AS vendor
+      ON vendor.VendorID = po.VendorID
+    WHERE invoice.Status = 'Unpaid'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM Payment AS payment
+        WHERE payment.InvoiceID = invoice.InvoiceID
+      )
+    ORDER BY invoice.DueDate ASC
+  `);
+
+  return invoices.map(row => ({
+    ...row,
+    invoiceId: Number(row.invoiceId),
+    total: Number(row.total),
+  }));
+},
+
+    async createPayment(input) {
+  const connection = await pool.getConnection();
+  let paymentId;
+  let transactionStarted = false;
+
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+
+    const invoices = await connection.query(`
+      SELECT InvoiceID, POID, Status
+      FROM Invoice
+      WHERE InvoiceID = ?
+      FOR UPDATE
+    `, [input.invoiceId]);
+
+    if (!invoices.length || invoices[0].Status !== 'Unpaid') {
+      throw new ProcurementError(400, 'Invoice is not eligible for payment.');
+    }
+
+    const invoice = invoices[0];
+
+    const existingPayments = await connection.query(`
+      SELECT PaymentID
+      FROM Payment
+      WHERE InvoiceID = ?
+    `, [input.invoiceId]);
+
+    if (existingPayments.length) {
+      throw new ProcurementError(409, 'This invoice has already been paid.');
+    }
+
+    const totals = await connection.query(`
+      SELECT SUM(QuantityInvoiced * UnitPrice) AS total
+      FROM Invoice_Item
+      WHERE InvoiceID = ?
+    `, [input.invoiceId]);
+
+    if (!totals.length || totals[0].total === null) {
+      throw new ProcurementError(400, 'Invoice has no items.');
+    }
+
+    const total = Number(totals[0].total);
+
+    if (Math.abs(Number(input.amount) - total) > 0.001) {
+      throw new ProcurementError(400, 'Payment amount must equal the invoice total.');
+    }
+
+    const result = await connection.query(`
+      INSERT INTO Payment (InvoiceID, PaymentDate, Amount, PaymentMethod)
+      VALUES (?, ?, ?, ?)
+    `, [
+      input.invoiceId,
+      input.paymentDate,
+      input.amount,
+      input.paymentMethod,
+    ]);
+
+    paymentId = result.insertId;
+
+    await connection.query(`
+      UPDATE Invoice
+      SET Status = 'Paid'
+      WHERE InvoiceID = ?
+    `, [input.invoiceId]);
+
+    await connection.query(`
+      UPDATE Purchase_Order
+      SET Status = 'Closed'
+      WHERE POID = ?
+    `, [invoice.POID]);
+
+    await connection.commit();
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) {
+      try {
+        await connection.rollback();
+      } catch {
+        // Preserve the original error.
+      }
+    }
+
+    throw mapDatabaseError(error);
+  } finally {
+    connection.release();
+  }
+
+  return this.getPayment(paymentId);
+},
+
+    async getPayment(paymentId) {
+      const payments = await pool.query(`
+        SELECT payment.PaymentID AS paymentId,
+          payment.InvoiceID AS invoiceId,
+          DATE_FORMAT(payment.PaymentDate, '%Y-%m-%d') AS paymentDate,
+          payment.Amount AS amount,
+          payment.PaymentMethod AS paymentMethod,
+          invoice.InvoiceNumber AS invoiceNumber,
+          vendor.VendorName AS vendorName
+        FROM Payment AS payment
+        INNER JOIN Invoice AS invoice
+          ON invoice.InvoiceID = payment.InvoiceID
+        INNER JOIN Purchase_Order AS po
+          ON po.POID = invoice.POID
+        INNER JOIN Vendor AS vendor
+          ON vendor.VendorID = po.VendorID
+        WHERE payment.PaymentID = ?
+      `, [paymentId]);
+
+      if (!payments.length) {
+        throw new ProcurementError(404, 'Payment not found.');
+      }
+
+      return {
+        ...payments[0],
+        paymentId: count(payments[0].paymentId),
+        invoiceId: count(payments[0].invoiceId),
+        amount: money(payments[0].amount),
+      };
+    },
+
   };
 }
