@@ -9,6 +9,7 @@ const procedureMessages = new Set([
   'Approval date cannot precede request date',
   'Invoice is not unpaid',
   'Three-way match failed',
+  'Payment blocked: three-way match failed',
   'Payment amount does not match invoice total',
 ]);
 
@@ -685,8 +686,14 @@ async createInvoice(input) {
         SELECT ii.InvoiceItemID AS invoiceItemId,
           ii.POItemID AS poItemId,
           p.ProductName AS productName,
-          ii.QuantityInvoiced AS quantityInvoiced,
-          ii.UnitPrice AS unitPrice
+poi.QuantityOrdered AS quantityOrdered,
+COALESCE((
+  SELECT SUM(di.QuantityReceived)
+  FROM Delivery_Item AS di
+  WHERE di.POItemID = ii.POItemID
+), 0) AS quantityReceived,
+ii.QuantityInvoiced AS quantityInvoiced,
+ii.UnitPrice AS unitPrice
         FROM Invoice_Item AS ii
         INNER JOIN Purchase_Order_Item AS poi ON poi.POItemID = ii.POItemID
         INNER JOIN Product AS p ON p.ProductID = poi.ProductID
@@ -698,8 +705,10 @@ async createInvoice(input) {
         ...row,
         invoiceItemId: count(row.invoiceItemId),
         poItemId: count(row.poItemId),
-        quantityInvoiced: count(row.quantityInvoiced),
-        unitPrice: money(row.unitPrice),
+        quantityOrdered: count(row.quantityOrdered),
+quantityReceived: count(row.quantityReceived),
+quantityInvoiced: count(row.quantityInvoiced),
+unitPrice: money(row.unitPrice),
       }));
 
       const total = invoiceItems.reduce(

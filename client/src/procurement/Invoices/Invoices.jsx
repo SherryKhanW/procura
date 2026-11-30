@@ -197,7 +197,10 @@ function InvoiceDetail({ invoiceId, onBack, onExpired }) {
               <thead>
                 <tr>
                   <th>Product</th>
-                  <th>Quantity</th>
+                  <th>Ordered</th>
+                  <th>Received</th>
+                  <th>Invoiced</th>
+                  <th>Match</th>
                   <th>Unit price</th>
                   <th>Line total</th>
                 </tr>
@@ -206,18 +209,35 @@ function InvoiceDetail({ invoiceId, onBack, onExpired }) {
                 {(data.items ?? []).map((item, index) => (
                   <tr key={item.invoiceItemId ?? index}>
                     <td>{item.productName}</td>
-                    <td>{item.quantityInvoiced}</td>
-                    <td>{Number(item.unitPrice).toFixed(2)}</td>
-                    <td>
-                      {(Number(item.quantityInvoiced) *
-                        Number(item.unitPrice)).toFixed(2)}
-                    </td>
+<td>{item.quantityOrdered}</td>
+<td>{item.quantityReceived}</td>
+<td>{item.quantityInvoiced}</td>
+<td>
+  {item.quantityOrdered === item.quantityReceived &&
+   item.quantityReceived === item.quantityInvoiced
+    ? 'Match'
+    : 'Mismatch'}
+</td>
+<td>{Number(item.unitPrice).toFixed(2)}</td>
+<td>
+  {(Number(item.quantityInvoiced) *
+    Number(item.unitPrice)).toFixed(2)}
+</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-
+<h3>
+  Overall three-way match:{' '}
+  {data.items?.length > 0 &&
+   data.items.every(item =>
+     item.quantityOrdered === item.quantityReceived &&
+     item.quantityReceived === item.quantityInvoiced
+   )
+    ? 'Match'
+    : 'Mismatch'}
+</h3>
           <h3>
             Total: {Number(data.total ?? 0).toFixed(2)}
           </h3>

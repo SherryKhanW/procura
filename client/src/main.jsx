@@ -9,7 +9,7 @@ import { Vendors } from './procurement/Vendors.jsx';
 import { Products } from './procurement/Products.jsx';
 import { Orders } from './procurement/Orders.jsx';
 import { Deliveries } from './procurement/Deliveries.jsx';
-import { Invoices } from './procurement/invoices/Invoices.jsx';
+import { Invoices } from './procurement/Invoices/Invoices.jsx';
 import './styles.css';
 
 function SignIn({ onSignIn, notice }) {
