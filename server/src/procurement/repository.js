@@ -577,6 +577,7 @@ export function createProcurementRepository(pool) {
 
 
 
+
 async createInvoice(input) {
   const connection = await pool.getConnection();
   let invoiceId;
@@ -622,6 +623,22 @@ async createInvoice(input) {
       throw new ProcurementError(400, 'Purchase order items must be fully received.');
     }
 
+    // Every purchase-order item must appear exactly once on the invoice.
+    const submittedItems = new Map(
+      input.items.map(item => [String(item.poItemId), item])
+    );
+
+    if (
+      submittedItems.size !== input.items.length ||
+      submittedItems.size !== items.length ||
+      items.some(item => !submittedItems.has(String(item.POItemID)))
+    ) {
+      throw new ProcurementError(
+        400,
+        'Invoice items must include every purchase-order item exactly once.'
+      );
+    }
+
     const invoiceResult = await connection.query(`
       INSERT INTO Invoice (POID, InvoiceNumber, InvoiceDate, DueDate, Status)
       VALUES (?, ?, ?, ?, 'Unpaid')
@@ -630,10 +647,17 @@ async createInvoice(input) {
     invoiceId = invoiceResult.insertId;
 
     for (const item of items) {
+      const submitted = submittedItems.get(String(item.POItemID));
+
       await connection.query(`
         INSERT INTO Invoice_Item (InvoiceID, POItemID, QuantityInvoiced, UnitPrice)
         VALUES (?, ?, ?, ?)
-      `, [invoiceId, item.POItemID, item.QuantityOrdered, item.UnitPrice]);
+      `, [
+        invoiceId,
+        item.POItemID,
+        submitted.quantityInvoiced,
+        submitted.unitPrice,
+      ]);
     }
 
     await connection.query(`
@@ -660,6 +684,7 @@ async createInvoice(input) {
 
   return this.getInvoice(invoiceId);
 },
+
 
 
 
@@ -693,6 +718,7 @@ COALESCE((
   WHERE di.POItemID = ii.POItemID
 ), 0) AS quantityReceived,
 ii.QuantityInvoiced AS quantityInvoiced,
+poi.UnitPrice AS poUnitPrice,
 ii.UnitPrice AS unitPrice
         FROM Invoice_Item AS ii
         INNER JOIN Purchase_Order_Item AS poi ON poi.POItemID = ii.POItemID
@@ -708,6 +734,7 @@ ii.UnitPrice AS unitPrice
         quantityOrdered: count(row.quantityOrdered),
 quantityReceived: count(row.quantityReceived),
 quantityInvoiced: count(row.quantityInvoiced),
+poUnitPrice: money(row.poUnitPrice),
 unitPrice: money(row.unitPrice),
       }));
 
@@ -771,12 +798,27 @@ unitPrice: money(row.unitPrice),
       ON po.POID = invoice.POID
     INNER JOIN Vendor AS vendor
       ON vendor.VendorID = po.VendorID
-    WHERE invoice.Status = 'Unpaid'
+        WHERE invoice.Status = 'Unpaid'
       AND NOT EXISTS (
         SELECT 1
         FROM Payment AS payment
         WHERE payment.InvoiceID = invoice.InvoiceID
       )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM Invoice_Item AS ii
+        INNER JOIN Purchase_Order_Item AS poi
+          ON poi.POItemID = ii.POItemID
+        WHERE ii.InvoiceID = invoice.InvoiceID
+          AND (
+  poi.QuantityOrdered <> ii.QuantityInvoiced
+  OR COALESCE((
+    SELECT SUM(di.QuantityReceived)
+    FROM Delivery_Item AS di
+    WHERE di.POItemID = ii.POItemID
+  ), 0) <> ii.QuantityInvoiced
+  OR poi.UnitPrice <> ii.UnitPrice
+)
     ORDER BY invoice.DueDate ASC
   `);
 
@@ -818,7 +860,26 @@ unitPrice: money(row.unitPrice),
     if (existingPayments.length) {
       throw new ProcurementError(409, 'This invoice has already been paid.');
     }
+    const mismatches = await connection.query(`
+  SELECT ii.POItemID
+  FROM Invoice_Item AS ii
+  INNER JOIN Purchase_Order_Item AS poi
+    ON poi.POItemID = ii.POItemID
+  WHERE ii.InvoiceID = ?
+    AND (
+  poi.QuantityOrdered <> ii.QuantityInvoiced
+  OR COALESCE((
+    SELECT SUM(di.QuantityReceived)
+    FROM Delivery_Item AS di
+    WHERE di.POItemID = ii.POItemID
+  ), 0) <> ii.QuantityInvoiced
+  OR poi.UnitPrice <> ii.UnitPrice
+)
+`, [input.invoiceId]);
 
+if (mismatches.length) {
+  throw new ProcurementError(400, 'Three-way match failed');
+}
     const totals = await connection.query(`
       SELECT SUM(QuantityInvoiced * UnitPrice) AS total
       FROM Invoice_Item

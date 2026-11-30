@@ -198,11 +198,20 @@ export function invoiceInput(body) {
     throw new ProcurementError(400, 'Due date cannot be before invoice date.');
   }
 
+  if (!Array.isArray(body?.items) || body.items.length < 1 || body.items.length > 20) {
+    throw new ProcurementError(400, 'An invoice must contain between 1 and 20 items.');
+  }
+
   return {
     poId: recordId(body?.poId),
     invoiceNumber: requiredText(body?.invoiceNumber, 'Invoice number', 100),
     invoiceDate,
     dueDate,
+    items: body.items.map(item => ({
+      poItemId: recordId(item?.poItemId),
+      quantityInvoiced: quantity(item?.quantityInvoiced),
+      unitPrice: money(item?.unitPrice, 'Unit price'),
+    })),
   };
 }
 

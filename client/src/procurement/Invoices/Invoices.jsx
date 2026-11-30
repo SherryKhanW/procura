@@ -6,6 +6,7 @@ import { Status } from '../shared.jsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+
 function InvoiceForm({ onBack, onCreated, onExpired }) {
   const orders = useAdminData('/invoices/eligible-orders', onExpired);
   const [poId, setPoId] = useState('');
@@ -13,6 +14,7 @@ function InvoiceForm({ onBack, onCreated, onExpired }) {
   const [invoiceDate, setInvoiceDate] = useState(today);
   const [dueDate, setDueDate] = useState(today);
   const [draft, setDraft] = useState(null);
+  const [invoiceItems, setInvoiceItems] = useState([]);
   const [draftLoading, setDraftLoading] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -20,6 +22,7 @@ function InvoiceForm({ onBack, onCreated, onExpired }) {
   async function selectOrder(value) {
     setPoId(value);
     setDraft(null);
+    setInvoiceItems([]);
     setError('');
 
     if (!value) return;
@@ -28,12 +31,28 @@ function InvoiceForm({ onBack, onCreated, onExpired }) {
     try {
       const data = await api(`/invoices/eligible-orders/${value}`);
       setDraft(data);
+      setInvoiceItems(data.items.map(item => ({
+        poItemId: item.poItemId,
+        productName: item.productName,
+        quantityOrdered: item.quantityOrdered,
+        quantityReceived: item.quantityReceived,
+        quantityInvoiced: item.quantityOrdered,
+        unitPrice: String(item.unitPrice),
+      })));
     } catch (failure) {
       if (failure.status === 401) onExpired();
       else setError(failure.message);
     } finally {
       setDraftLoading(false);
     }
+  }
+
+  function updateInvoiceItem(index, field, value) {
+    setInvoiceItems(current =>
+      current.map((item, i) =>
+        i === index ? { ...item, [field]: value } : item
+      )
+    );
   }
 
   async function submit(event) {
@@ -45,7 +64,17 @@ function InvoiceForm({ onBack, onCreated, onExpired }) {
     try {
       const saved = await api('/invoices', {
         method: 'POST',
-        body: { poId, invoiceNumber, invoiceDate, dueDate },
+        body: {
+          poId,
+          invoiceNumber,
+          invoiceDate,
+          dueDate,
+          items: invoiceItems.map(item => ({
+            poItemId: item.poItemId,
+            quantityInvoiced: Number(item.quantityInvoiced),
+            unitPrice: item.unitPrice,
+          })),
+        },
       });
       onCreated(saved.invoiceId ?? saved.invoice?.invoiceId);
     } catch (failure) {
@@ -110,7 +139,7 @@ function InvoiceForm({ onBack, onCreated, onExpired }) {
 
         {draft && (
           <>
-            <h3>Purchase order items</h3>
+            <h3>Vendor invoice items</h3>
             <div className="table-scroll">
               <table>
                 <thead>
@@ -118,24 +147,58 @@ function InvoiceForm({ onBack, onCreated, onExpired }) {
                     <th>Product</th>
                     <th>Ordered</th>
                     <th>Received</th>
-                    <th>Unit price</th>
+                    <th>Actual invoiced quantity</th>
+                    <th>Actual unit price</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {draft.items.map(item => (
+                  {invoiceItems.map((item, index) => (
                     <tr key={item.poItemId}>
                       <td>{item.productName}</td>
                       <td>{item.quantityOrdered}</td>
                       <td>{item.quantityReceived}</td>
-                      <td>{Number(item.unitPrice).toFixed(2)}</td>
+                      <td>
+                        <input
+                          type="number"
+                          min="1"
+                          max="1000000"
+                          step="1"
+                          required
+                          value={item.quantityInvoiced}
+                          onChange={event =>
+                            updateInvoiceItem(
+                              index,
+                              'quantityInvoiced',
+                              event.target.value
+                            )
+                          }
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          required
+                          value={item.unitPrice}
+                          onChange={event =>
+                            updateInvoiceItem(
+                              index,
+                              'unitPrice',
+                              event.target.value
+                            )
+                          }
+                        />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <p className="form-help">
-              Invoice items and quantities will be generated from this fully
-              received purchase order.
+              Enter the quantities and unit prices shown on the vendor's actual
+              invoice. Differences from the purchase order or delivery will
+              cause a three-way match mismatch and prevent payment.
             </p>
           </>
         )}
@@ -145,7 +208,13 @@ function InvoiceForm({ onBack, onCreated, onExpired }) {
         <button
           className="primary"
           type="submit"
-          disabled={busy || draftLoading || !draft || !invoiceNumber.trim()}
+          disabled={
+            busy ||
+            draftLoading ||
+            !draft ||
+            !invoiceNumber.trim() ||
+            invoiceItems.length === 0
+          }
         >
           {busy ? 'Creating invoice…' : 'Create invoice'}
         </button>
@@ -153,6 +222,7 @@ function InvoiceForm({ onBack, onCreated, onExpired }) {
     </section>
   );
 }
+
 
 function InvoiceDetail({ invoiceId, onBack, onExpired }) {
   const detail = useAdminData(`/invoices/${invoiceId}`, onExpired);
@@ -192,55 +262,68 @@ function InvoiceDetail({ invoiceId, onBack, onExpired }) {
             </>
           )}
 
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Product</th>
-                  <th>Ordered</th>
-                  <th>Received</th>
-                  <th>Invoiced</th>
-                  <th>Match</th>
-                  <th>Unit price</th>
-                  <th>Line total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(data.items ?? []).map((item, index) => (
-                  <tr key={item.invoiceItemId ?? index}>
-                    <td>{item.productName}</td>
-<td>{item.quantityOrdered}</td>
-<td>{item.quantityReceived}</td>
-<td>{item.quantityInvoiced}</td>
-<td>
-  {item.quantityOrdered === item.quantityReceived &&
-   item.quantityReceived === item.quantityInvoiced
-    ? 'Match'
-    : 'Mismatch'}
-</td>
-<td>{Number(item.unitPrice).toFixed(2)}</td>
-<td>
-  {(Number(item.quantityInvoiced) *
-    Number(item.unitPrice)).toFixed(2)}
-</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+
+<div className="table-scroll">
+  <table>
+    <thead>
+      <tr>
+        <th>Product</th>
+        <th>Ordered</th>
+        <th>Received</th>
+        <th>Invoiced</th>
+        <th>PO unit price</th>
+        <th>Invoice unit price</th>
+        <th>Match</th>
+        <th>Line total</th>
+      </tr>
+    </thead>
+    <tbody>
+      {(data.items ?? []).map((item, index) => {
+        const quantityMatches =
+          item.quantityOrdered === item.quantityReceived &&
+          item.quantityReceived === item.quantityInvoiced;
+
+        const priceMatches =
+          Number(item.poUnitPrice) === Number(item.unitPrice);
+
+        return (
+          <tr key={item.invoiceItemId ?? index}>
+            <td>{item.productName}</td>
+            <td>{item.quantityOrdered}</td>
+            <td>{item.quantityReceived}</td>
+            <td>{item.quantityInvoiced}</td>
+            <td>{Number(item.poUnitPrice).toFixed(2)}</td>
+            <td>{Number(item.unitPrice).toFixed(2)}</td>
+            <td>
+              {quantityMatches && priceMatches ? 'Match' : 'Mismatch'}
+            </td>
+            <td>
+              {(Number(item.quantityInvoiced) *
+                Number(item.unitPrice)).toFixed(2)}
+            </td>
+          </tr>
+        );
+      })}
+    </tbody>
+  </table>
+</div>
+
 <h3>
   Overall three-way match:{' '}
   {data.items?.length > 0 &&
    data.items.every(item =>
      item.quantityOrdered === item.quantityReceived &&
-     item.quantityReceived === item.quantityInvoiced
+     item.quantityReceived === item.quantityInvoiced &&
+     Number(item.poUnitPrice) === Number(item.unitPrice)
    )
     ? 'Match'
     : 'Mismatch'}
 </h3>
-          <h3>
-            Total: {Number(data.total ?? 0).toFixed(2)}
-          </h3>
+
+<h3>
+  Total: {Number(data.total ?? 0).toFixed(2)}
+</h3>
+
         </>
       )}
     </section>
@@ -317,12 +400,19 @@ function PaymentsPanel({ onExpired, onBack, onPaymentRecorded }) {
           }}
         >
           <option value="">Choose invoice</option>
-          {invoices.map(invoice => (
-            <option key={invoice.invoiceId} value={invoice.invoiceId}>
-              {invoice.invoiceNumber} — {invoice.vendorName}
-            </option>
-          ))}
+{invoices.map(invoice => (
+  <option key={invoice.invoiceId} value={invoice.invoiceId}>
+    {invoice.invoiceNumber} — {invoice.vendorName}
+  </option>
+))}
         </select>
+
+        {!payable.loading && invoices.length === 0 && (
+  <p className="form-help">
+    No eligible invoices available. Invoices must pass the three-way
+    match before payment can be recorded.
+  </p>
+)}
 
         {selectedInvoice && (
           <p className="form-help">
