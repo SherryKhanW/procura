@@ -165,6 +165,12 @@ export function deliveryFilters(query) {
   return { search: searchText(query?.search) };
 }
 
+export function invoiceFilters(query) {
+  return { search: searchText(query?.search), status: choice(query?.status, ['Unpaid', 'Paid'], 'invoice status'),
+    match: choice(query?.match, ['Match', 'Mismatch'], 'match result') };
+}
+
+
 // The request's approved product set is enforced again inside the transaction.
 export function orderInput(body) {
   if (!Array.isArray(body?.items) || body.items.length < 1 || body.items.length > 20) throw new ProcurementError(400, 'Add between 1 and 20 order items.');
@@ -183,4 +189,41 @@ export function deliveryInput(body) {
   const items = body.items.map(item => ({ poItemId: recordId(item?.poItemId), quantity: quantity(item?.quantity) }));
   if (new Set(items.map(item => item.poItemId)).size !== items.length) throw new ProcurementError(400, 'Each order item can appear only once in a delivery.');
   return { deliveryDate: date(body?.deliveryDate, 'Delivery date'), items };
+}
+
+export function invoiceInput(body) {
+  const invoiceDate = date(body?.invoiceDate, 'Invoice date');
+  const dueDate = date(body?.dueDate, 'Due date');
+
+  if (dueDate < invoiceDate) {
+    throw new ProcurementError(400, 'Due date cannot be before invoice date.');
+  }
+
+  if (!Array.isArray(body?.items) || body.items.length < 1 || body.items.length > 20) {
+    throw new ProcurementError(400, 'An invoice must contain between 1 and 20 items.');
+  }
+
+  if (new Set(body.items.map(item => recordId(item?.poItemId))).size !== body.items.length) {
+    throw new ProcurementError(400, 'Each order item can appear only once on an invoice.');
+  }
+  return {
+    poId: recordId(body?.poId),
+    invoiceNumber: requiredText(body?.invoiceNumber, 'Invoice number', 100),
+    invoiceDate,
+    dueDate,
+    items: body.items.map(item => ({
+      poItemId: recordId(item?.poItemId),
+      quantityInvoiced: quantity(item?.quantityInvoiced),
+      unitPrice: money(item?.unitPrice, 'Unit price'),
+    })),
+  };
+}
+
+export function paymentInput(body) {
+  return {
+    invoiceId: recordId(body?.invoiceId),
+    paymentDate: date(body?.paymentDate, 'Payment date'),
+    amount: money(body?.amount, 'Payment amount'),
+    paymentMethod: requiredText(body?.paymentMethod, 'Payment method', 50),
+  };
 }

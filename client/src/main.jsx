@@ -9,6 +9,8 @@ import { Vendors } from './procurement/Vendors.jsx';
 import { Products } from './procurement/Products.jsx';
 import { Orders } from './procurement/Orders.jsx';
 import { Deliveries } from './procurement/Deliveries.jsx';
+import { Dashboard } from './procurement/Dashboard.jsx';
+import { Invoices } from './procurement/Invoices/Invoices.jsx';
 import './styles.css';
 
 function SignIn({ onSignIn, notice }) {
@@ -63,6 +65,8 @@ function PasswordForm({ onChanged, onExpired }) {
 function Workspace({ user, onSignedOut, onUserChanged }) {
   const [page, setPage] = useState('overview');
   const [openRequestId, setOpenRequestId] = useState(null);
+  const [invoiceFilters, setInvoiceFilters] = useState({});
+  function navigate(page, filters = {}) { setInvoiceFilters(filters); setPage(page); }
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const can = permission => user.permissions.includes(permission);
@@ -88,19 +92,21 @@ function Workspace({ user, onSignedOut, onUserChanged }) {
     {can('catalog:manage') && <button className={page === 'products' ? 'nav-active' : ''} onClick={() => setPage('products')}>Products</button>}
     {can('orders:read') && <button className={page === 'orders' ? 'nav-active' : ''} onClick={() => setPage('orders')}>Purchase orders</button>}
     {can('deliveries:read') && <button className={page === 'deliveries' ? 'nav-active' : ''} onClick={() => setPage('deliveries')}>Deliveries</button>}
+    {can('invoices:manage') && <button className={page === 'invoices' ? 'nav-active' : ''} onClick={() => setPage('invoices')}>Invoices & Payments</button>}
     {can('employees:manage') && <button className={page === 'team' ? 'nav-active' : ''} onClick={() => setPage('team')}>Employees & access</button>}
     {can('departments:manage') && <button className={page === 'departments' ? 'nav-active' : ''} onClick={() => setPage('departments')}>Departments</button>}
     <button className={page === 'account' ? 'nav-active' : ''} onClick={() => setPage('account')}>Your account</button>
     </nav><p className="sidebar-bottom">{user.firstName} {user.lastName}<br />{user.role}</p>
   </aside><div className="workspace-main"><header className="workspace-header"><span>{user.departmentName}</span><button disabled={busy} onClick={logout}>{busy ? 'Signing out…' : 'Sign out'}</button></header>
     <main className="workspace-content">{error && <p className="error" role="alert">{error}</p>}
-      {page === 'overview' && <section className="panel"><h1>Home</h1><p>Signed in as {user.email}.</p></section>}
+      {page === 'overview' && <Dashboard user={user} onExpired={expired} onNavigate={navigate} />}
       {page === 'requests' && can('requests:create') && <Requests user={user} openRequestId={openRequestId} onOpened={clearOpenRequest} onExpired={expired} />}
       {page === 'approvals' && can('requests:approve') && <Approvals onExpired={expired} onReview={requestId => { setOpenRequestId(requestId); setPage('requests'); }} />}
       {page === 'vendors' && can('catalog:manage') && <Vendors onExpired={expired} />}
       {page === 'products' && can('catalog:manage') && <Products onExpired={expired} />}
       {page === 'orders' && can('orders:read') && <Orders canManage={can('orders:manage')} onExpired={expired} />}
       {page === 'deliveries' && can('deliveries:read') && <Deliveries canManage={can('deliveries:manage')} onExpired={expired} />}
+      {page === 'invoices' && can('invoices:manage') && <Invoices initialFilters={invoiceFilters} onExpired={expired} />}
       {page === 'team' && can('employees:manage') && <Employees user={user} onExpired={expired} onIdentityChanged={refreshIdentity} />}
       {page === 'departments' && can('departments:manage') && <Departments onExpired={expired} />}
       {page === 'account' && <PasswordForm onExpired={expired} onChanged={() => onSignedOut('Password updated. Sign in with your new password.')} />}

@@ -1,4 +1,4 @@
-# Shared database setup checkpoint
+# Shared database setup and verification
 
 ## Service
 
@@ -20,7 +20,11 @@ phpMyAdmin's SQL editor. The initial database was empty. The procedure and
 trigger from `03-advanced.sql` were created successfully. This is the base
 seed, excluding the additional manual demonstration purchases in COMMANDS.sql.
 
-| Table | Exact rows after import |
+The counts below are the initial import checkpoint, not current live totals.
+Later application walkthroughs added records; do not reimport the seed to
+restore these counts.
+
+| Table | Rows immediately after initial import |
 | --- | ---: |
 | Department | 10 |
 | Employee | 10 |
@@ -59,8 +63,13 @@ seed, excluding the additional manual demonstration purchases in COMMANDS.sql.
   successful verified-TLS connection, all 16 tables readable, approval routine
   visible, and no direct schema-administration or grant-delegation privileges.
 
-Successful manager approval/payment and concurrent-user behavior still need
-application-level integration tests. This checkpoint does not claim them.
+At that installation checkpoint, successful application approval/payment and
+concurrency were not yet tested. The final shared walkthrough subsequently
+verified Request #19 / PO #13 / Invoice #13 / Payment #11, with a Paid invoice
+and Closed order. The user also confirmed a fresh verified-TLS diagnostic
+covering all 17 implemented tables and the password column. See
+[the final application verification](finance-dashboard.md) for live outcomes
+and the separate isolated concurrency/trigger-test scope.
 
 ## Enable application authentication
 
@@ -76,8 +85,8 @@ application-level integration tests. This checkpoint does not claim them.
    over verified TLS. The original business tables and approval routine remain
    accessible with the restricted runtime account.
 4. The user provisioned `sofia.garcia@procura.co` and confirmed successful Admin
-   login. The next Admin management checkpoint uses the existing tables/grants;
-   see [Admin management and pending live checks](admin-management.md).
+   login. Admin management uses the existing tables/grants; see
+   [Admin management and validation](admin-management.md).
 
 Do not re-save panel permissions after applying custom SQL grants: alwaysdata
 can reset those grants to its panel selection. Manage later grants through SQL.

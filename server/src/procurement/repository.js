@@ -1,4 +1,6 @@
 import { ProcurementError } from './validation.js';
+import { createFinanceRepository } from './finance.js';
+import { createDashboardRepository } from './dashboard.js';
 
 const procedureMessages = new Set([
   'Decision must be Approved or Rejected',
@@ -470,5 +472,7 @@ export function createProcurementRepository(pool) {
         WHERE di.DeliveryID = ? ORDER BY poi.POID, p.ProductName`, [deliveryId]);
       return { delivery: deliveries[0], items: items.map(row => ({ ...row, poId: count(row.poId), quantityReceived: count(row.quantityReceived) })) };
     },
+    ...createFinanceRepository(pool),
+    ...createDashboardRepository(pool),
   };
 }

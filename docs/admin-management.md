@@ -26,9 +26,9 @@ from `04-app-privileges.sql` and `05-auth.sql`; no new migration is required.
 
 Employees are deactivated through `Login.IsActive`, retaining their Employee
 records and procurement foreign keys. There are no employee/department DELETE
-endpoints and no new DELETE grants on those business tables. Do not describe
-these screens as implementing physical deletion; the team's remaining modules
-must cover the milestone's deletion requirements where appropriate.
+endpoints and no new DELETE grants on those business tables. The catalog's
+supplier-listing deletion covers physical deletion of a business association
+without removing employees or procurement history.
 
 ## API
 
@@ -89,9 +89,16 @@ conflicts, self-lockout protection, actor revalidation after locking, session
 revocation, atomic failure paths, and errors that avoid exposing SQL details.
 They do not execute SQL against the hosted service or prove live lock behavior.
 
-The user confirmed the authentication migration, verified-TLS database check,
-Admin password provisioning, and successful Admin login. The new Admin write
-flows still need live browser/database checks after this commit:
+The user confirmed the migration, verified-TLS database check and Admin login.
+The reported shared walkthrough created a department and employee, signed in
+as the employee in a separate private window, deactivated/reactivated the
+account, and reset its password. The affected session was revoked and the old
+password failed while the replacement succeeded. The final shared API checks
+also verified Admin login and Finance-only route separation.
+
+Use this manual regression checklist when changing administration. Stale-edit
+and competing-Admin-write behavior have controlled-driver coverage; this list
+does not claim every case was separately exercised against the hosted DB:
 
 1. Add a department, rename it, and confirm its ID is retained.
 2. Create an employee in that department with an initial password. Confirm the
@@ -106,6 +113,6 @@ flows still need live browser/database checks after this commit:
 6. Check that your own role and activation controls are disabled and existing
    requests/approvals/orders still reference their original employee IDs.
 
-Record real results/screenshots for the report after performing those checks.
-Procurement modules and their successful approval/payment/concurrent-write
-checks remain the next owners' work.
+Record new outcomes when repeating these checks. The completed procurement
+handoff and the scope of the separate concurrency tests are documented in
+[finance, dashboard and final validation](finance-dashboard.md).

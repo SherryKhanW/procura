@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { requireAnyPermission, requirePermission } from '../auth/permissions.js';
 import {
-  decisionInput, deliveryFilters, deliveryInput, listingInput, listingUpdate, orderFilters, orderInput, productFilters, productInput, recordId,
+  decisionInput, deliveryFilters, deliveryInput, invoiceFilters, invoiceInput,
+  listingInput, listingUpdate, orderFilters, orderInput, paymentInput, productFilters, productInput, recordId,
   requestFilters, requestInput, vendorFilters, vendorInput,
 } from './validation.js';
 
@@ -84,6 +85,59 @@ export function createOrderRouter(repository) {
   return router;
 }
 
+
+// Finance manages invoice creation, review, and payment workflows.
+export function createInvoiceRouter(repository) {
+  const router = Router();
+
+  router.get('/', requirePermission('invoices:manage'), async (req, res) => {
+    res.json({ invoices: await repository.listInvoices(invoiceFilters(req.query)) });
+  });
+
+  router.get('/eligible-orders', requirePermission('invoices:manage'), async (_req, res) => {
+    res.json({ orders: await repository.listInvoiceableOrders() });
+  });
+
+  router.get('/eligible-orders/:id', requirePermission('invoices:manage'), async (req, res) => {
+    res.json(await repository.getInvoiceDraft(recordId(req.params.id)));
+  });
+
+  router.get('/:id', requirePermission('invoices:manage'), async (req, res) => {
+    res.json(await repository.getInvoice(recordId(req.params.id)));
+  });
+
+  router.post('/', requirePermission('invoices:manage'), async (req, res) => {
+    res.status(201).json(await repository.createInvoice(invoiceInput(req.body)));
+  });
+
+  return router;
+}
+
+// Finance manages payment recording and review.
+export function createPaymentRouter(repository) {
+  const router = Router();
+
+  router.get('/', requirePermission('payments:manage'), async (_req, res) => {
+    res.json({ payments: await repository.listPayments() });
+  });
+
+  router.get('/payable-invoices', requirePermission('payments:manage'), async (_req, res) => {
+    res.json({ invoices: await repository.listPayableInvoices() });
+  });
+
+  router.get('/:id', requirePermission('payments:manage'), async (req, res) => {
+    res.json(await repository.getPayment(recordId(req.params.id)));
+  });
+
+  router.post('/', requirePermission('payments:manage'), async (req, res) => {
+    res.status(201).json(await repository.createPayment(paymentInput(req.body)));
+  });
+
+  return router;
+}
+
+
+
 // Receiving staff record one physical delivery, which may contain lines from multiple orders.
 export function createDeliveryRouter(repository) {
   const router = Router();
@@ -101,6 +155,15 @@ export function createDeliveryRouter(repository) {
   });
   router.post('/', requirePermission('deliveries:manage'), async (req, res) => {
     res.status(201).json(await repository.recordDelivery(req.user.employeeId, deliveryInput(req.body)));
+  });
+  return router;
+}
+
+// All signed-in employees have own-request access; summaries remain permission-scoped.
+export function createDashboardRouter(repository) {
+  const router = Router();
+  router.get('/', requirePermission('requests:read:own'), async (req, res) => {
+    res.json(await repository.getDashboard(req.user));
   });
   return router;
 }

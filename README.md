@@ -4,11 +4,11 @@ Procurement and vendor management for Intro to Databases, Milestone 4.
 
 Workflow: purchase request → approval → purchase order → delivery → invoice → payment.
 
-## Current checkpoint
+## Final application
 
-Password login, shared database sessions, logout, password changes, server-enforced roles, an authenticated workspace, and Admin employee/department management are implemented. Purchasing can manage vendors, products, and supplier listings, including deleting a listing without deleting the vendor or product. Employees can submit purchase requests; managers approve or reject them by calling `sp_decide_purchase_request`. Purchasing can create a single purchase order from an approved request using an active vendor that supplies every requested product; unit prices are copied to the order. Receiving can record partial or consolidated deliveries, and the app updates each affected order to Partially Received or Received. Invoices, payments, and the dashboard are still upcoming. See [order and delivery implementation notes](docs/orders-deliveries.md).
+Password login, shared database sessions, logout, password changes, server-enforced roles, an authenticated workspace, and Admin employee/department management are implemented. Purchasing can manage vendors, products, and supplier listings, including deleting a listing without deleting the vendor or product. Employees can submit purchase requests; managers approve or reject them by calling `sp_decide_purchase_request`. Purchasing can create a single purchase order from an approved request using an active vendor that supplies every requested product; unit prices are copied to the order. Receiving can record partial or consolidated deliveries, and the app updates each affected order to Partially Received or Received. Finance can enter actual invoice quantities and prices, inspect three-way matches, filter invoices by payment and match status, and record full payments. Payment commits the Payment row, Paid invoice status and Closed order status together. Home provides permission-scoped counts and recent activity. See [finance, dashboard and validation](docs/finance-dashboard.md). See [order and delivery implementation notes](docs/orders-deliveries.md).
 
-The backend uses parameterized SQL rather than an ORM so the database implementation stays visible. The existing 16-table design and Milestone 3 procedure/trigger are retained. The shared database is provisioned on alwaysdata with restricted runtime grants. The user confirmed the authentication migration, verified-TLS database check, Admin password provisioning, and successful login. Admin management uses those existing tables/grants; live Admin write checks remain pending. See [Admin management and validation](docs/admin-management.md) and [authentication setup and the role contract](docs/authentication.md).
+The backend uses parameterized SQL rather than an ORM so the database implementation stays visible. The original 16 tables and Milestone 3 procedure/trigger are retained; `Login_Session` brings the implemented schema to 17 tables. The shared database is provisioned on alwaysdata with restricted runtime grants. The shared walkthrough verified account administration and the request-to-payment handoff, including a Paid invoice, Closed order and persistence after signing in again. See [Admin management and validation](docs/admin-management.md), [authentication setup and the role contract](docs/authentication.md), and [final shared verification](docs/finance-dashboard.md#shared-database-verification--november-30-2026).
 
 ## Local application setup
 
@@ -19,15 +19,14 @@ npm ci
 cp -n server/.env.example server/.env
 ```
 
-Keep an existing `server/.env`; do not overwrite working database credentials. Configure the database variables, import `database/05-auth.sql` as the setup account in phpMyAdmin's selected `procura_db`, then provision an existing employee:
+Keep an existing `server/.env`; do not overwrite working database credentials. Configure the database variables and check the existing shared installation:
 
 ```sh
 npm run db:check
-npm run auth:set-password
 npm run dev
 ```
 
-Start with `sofia.garcia@procura.co` (the seeded Admin); choose an individual application password at the hidden prompt. This is separate from the MariaDB password. Open http://127.0.0.1:5173 and sign in. See [full setup instructions](docs/authentication.md). Vite proxies `/api` to port 3001. If you use another browser origin, set `APP_ORIGIN` to it exactly in `server/.env`. If you change the API port, also update Vite's proxy. `/api/health` remains a public liveness endpoint.
+Open http://127.0.0.1:5173 and sign in with an already-provisioned employee account; teammates receive application credentials privately. The shared installation already has `05-auth.sql` and configured accounts. For a separate installation, apply that migration after the other database scripts and use `npm run auth:set-password` to provision the seeded Admin, `sofia.garcia@procura.co`, at a hidden prompt. This application password is separate from the MariaDB password. See [full setup instructions](docs/authentication.md). Vite proxies `/api` to port 3001. If you use another browser origin, set `APP_ORIGIN` to it exactly in `server/.env`. If you change the API port, also update Vite's proxy. `/api/health` remains a public liveness endpoint.
 
 `server/.env` is ignored by Git. Put database credentials there, never in client code or a `VITE_` variable. Use `DB_SSL=true` for a hosted database; set `DB_SSL_CA` if the provider supplies a CA certificate. Certificate verification is always enabled when TLS is enabled. Use `DB_SSL=false` only for a separate local database.
 
@@ -79,11 +78,13 @@ npm run build
 npm start
 ```
 
-Express serves the built client and API together. Set `HOST=0.0.0.0` when required by the hosting provider, its assigned `PORT`, `NODE_ENV=production`, and `APP_ORIGIN` to the exact public HTTPS origin. Use HTTPS at the reverse proxy. Configure trusted proxy hops explicitly when needed. Final deployment and procurement modules are still outstanding; this checkpoint is not the finished Milestone 4 app.
+Express serves the built client and API together. Set `HOST=0.0.0.0` when required by the hosting provider, its assigned `PORT`, `NODE_ENV=production`, and `APP_ORIGIN` to the exact public HTTPS origin. Use HTTPS at the reverse proxy. Configure trusted proxy hops explicitly when needed. The final walkthrough used the local application with the shared alwaysdata database. A publicly hosted frontend deployment has not been claimed or tested.
 
 ## Verification
 
-Run `npm test` for authentication/Admin HTTP tests and repository transaction tests, and `npm run build` for the client. Tests use controlled repositories/drivers, not the hosted database. Follow the browser/shared-database checks in [the authentication guide](docs/authentication.md) and [the Admin guide](docs/admin-management.md). Existing installations only need to pull the Admin changes and restart; do not reimport the original data or replace working environment credentials.
+Validation passed with 57 offline tests, 11 real-database integration tests on disposable local MariaDB 10.4.28, a production build, and 51 assertions against the running shared application. The shared browser walkthrough completed Request #19 / PO #13 through Invoice #13 (`KEY-2026-FINAL-013`) and Payment #11 for $400.00; the invoice is Paid and the order Closed. Wrong amounts, mismatches and duplicate submissions were rejected without unwanted writes. The user also confirmed a fresh verified-TLS `db:check` success.
+
+Run `npm test` for offline authentication, administration, procurement and financial checks, and `npm run build` for the client. These offline tests use controlled repositories/drivers. `npm run test:integration` runs 11 additional financial/dashboard tests against an explicitly configured disposable local MariaDB server; see [the integration instructions](docs/finance-dashboard.md#real-database-integration-tests). Simultaneous competing writes, injected rollback failures and independent trigger enforcement were validated in that isolated environment. Existing receipt records were inspected and continued in the final shared walkthrough; new Receiving entry was not repeated. See [the complete validation scope and navigation limits](docs/finance-dashboard.md). Existing installations need to pull the final code and restart; no new migration, seed import, password reset or grants are required.
 
 ## Sequential handoffs
 
@@ -95,3 +96,5 @@ Run `npm test` for authentication/Admin HTTP tests and repository transaction te
 | Wajeeh | Invoices/payments, three-way matching, dashboard, integration and report assembly |
 
 Each owner implements frontend and backend, tests their handoff, and supplies documentation/screenshots for their own work. Previous owners remain responsible for defects in their modules. Authentication and authorization must protect business routes before they are added.
+
+The table records the original handoff plan. Sheharyar completed the final finance safeguards, dashboard, integration coverage, shared validation and report updates on top of the existing invoice/payment work.

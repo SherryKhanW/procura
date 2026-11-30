@@ -1,6 +1,11 @@
 # Password login and application roles
 
-## Enable this checkpoint on the shared database
+## Initial authentication installation
+
+The shared installation already has this migration and provisioned accounts.
+Existing teammates keep their working environment file, pull the final code,
+run `npm ci`, and restart the app. The migration/provisioning steps below are
+for initial setup; do not reset existing credentials as part of an update.
 
 The original 16 business tables and data stay in place. There is one additional
 operational table, `Login_Session`, for shared sessions. It starts empty.
@@ -30,9 +35,12 @@ password. Whoever holds the backend database credentials can provision app
 passwords; keep those credentials with authorized project developers.
 
 The user confirmed the hosted migration, verified-TLS database check, successful
-Admin password provisioning, and successful Admin login. Additional multi-user,
-password-change and new Admin write flows still need live checks. Admins can now
-provision other employees through [Employees & access](admin-management.md).
+Admin provisioning and login. The shared account walkthrough verified separate
+Admin/Employee sessions, deactivation/reactivation and password-reset revocation.
+The final shared verification authenticated Employee, Manager, Purchasing, Admin
+and Finance, checked wrong-password/logout rejection, and retained payment
+history after a fresh login. See [the final validation scope](finance-dashboard.md).
+Admins provision other employees through [Employees & access](admin-management.md).
 
 ## Accounts retained from Milestone 3
 
@@ -134,7 +142,7 @@ manager's employee ID to the existing procedure.
 - Database-level grants are shared by the backend; application roles are
   enforced separately per signed-in employee. Keep verified database TLS on.
 
-## Verification and remaining evidence
+## Verification and manual regression checks
 
 `npm test` exercises the real HTTP routes and security middleware against a
 controlled repository, plus repository transaction failure/rollback paths.
@@ -144,10 +152,10 @@ SQL binding, and isolation between clients and app instances. It does not
 substitute for execution against the hosted MariaDB service. `npm run build`
 checks the production frontend bundle.
 
-After migration and provisioning, verify through the running app:
+Use this checklist after authentication changes. It includes regression cases
+in addition to the specific live results recorded above:
 
-1. Admin signs in, refreshes, and opens Employees & access (confirmed by user
-   for the previous read-only screen; verify the expanded forms separately).
+1. Admin signs in, refreshes, and opens Employees & access and its forms.
 2. A separately provisioned Employee in a private browser window can sign in
    while Admin remains signed in. Employee's request to `/api/admin/users`
    must return 403; anonymous requests return 401.
@@ -156,9 +164,11 @@ After migration and provisioning, verify through the running app:
 4. Restart the API and confirm a remaining valid cookie still works.
 5. Confirm logout invalidates its session and a wrong password is rejected.
 
-Successful approval/payment and concurrent procurement writes remain separate
-integration work when those modules exist. Preserve screenshots/results for
-Milestone 4 only after performing the real checks.
+The request-to-payment workflow is implemented and its shared handoff is
+documented in [the finance guide](finance-dashboard.md). Simultaneous competing
+financial writes and injected rollback failures were exercised separately in
+the disposable MariaDB integration suite. Keep hosted outcomes distinct from
+offline and isolated-database test results.
 
 References: [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html),
 [OWASP CSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html),
