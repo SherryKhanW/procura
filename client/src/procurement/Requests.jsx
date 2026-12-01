@@ -92,7 +92,7 @@ function RequestDetail({ requestId, user, onBack, onChanged, onExpired }) {
       <p className="total-line">Estimated total <span>{money(detail.data.items.reduce((sum, item) => sum + Number(item.lineTotal), 0))}</span></p>
       {detail.data.approval && <section className="decision-box"><h3>Decision</h3><p><strong>{detail.data.approval.decisionBy}</strong> {detail.data.approval.status.toLowerCase()} this request on {detail.data.approval.approvalDate}.</p>{detail.data.approval.comments && <p>{detail.data.approval.comments}</p>}</section>}
       {canDecide && <section className="decision-box"><h3>Approval decision</h3>
-        <p>Approve and Reject call sp_decide_purchase_request. A request gets one decision.</p>
+        <p>Approve or reject this request. Your decision is final.</p>
         <label htmlFor="decision-comments">Comments</label><textarea id="decision-comments" maxLength={1000} value={comments} onChange={event => setComments(event.target.value)} />
         {notice && <p className="notice" role="status">{notice}</p>}
         {error && <p className="error" role="alert">{error}</p>}
